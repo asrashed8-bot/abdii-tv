@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
-import 'package:video_player/video_player.dart';
+import 'package:flutter_vlc_player/flutter_vlc_player.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() => runApp(AlabdiTV());
 
@@ -23,7 +24,6 @@ class AlabdiTV extends StatelessWidget {
   }
 }
 
-// هذا يحل اسم السيرفر عن طريق IP مباشرة 1.1.1.1 بدون ما يسأل شركة الاتصالات
 Future<String> resolveHost(String host) async {
   for (var dohIp in ['1.1.1.1', '8.8.8.8']) {
     try {
@@ -71,14 +71,22 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       Uri uri = Uri.parse(m3uUrl.trim());
       String ip = await resolveHost(uri.host);
-      Uri realUri = uri.replace(host: ip);
-      final req = http.Request('GET', realUri);
-      req.headers['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
-      req.headers['Host'] = uri.host + (uri.hasPort ? ':${uri.port}' : '');
-      final streamed = await http.Client().send(req).timeout(Duration(seconds: 25));
-      final res = await http.Response.fromStream(streamed);
-      if (res.statusCode != 200) throw Exception('كود السيرفر ${res.statusCode} - IP اللي لقيناه: $ip');
-      final body = utf8.decode(res.bodyBytes, allowMalformed: true);
+      String body = '';
+      if (ip != uri.host) {
+        Uri realUri = uri.replace(host: ip);
+        final req = http.Request('GET', realUri);
+        req.headers['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
+        req.headers['Host'] = uri.host + (uri.hasPort ? ':${uri.port}' : '');
+        final streamed = await http.Client().send(req).timeout(Duration(seconds: 25));
+        final res = await http.Response.fromStream(streamed);
+        if (res.statusCode != 200) throw Exception('كود السيرفر ${res.statusCode}');
+        body = utf8.decode(res.bodyBytes, allowMalformed: true);
+      } else {
+        final proxyUrl = 'https://api.allorigins.win/raw?url=${Uri.encodeComponent(m3uUrl.trim())}';
+        final res = await http.get(Uri.parse(proxyUrl), headers: {'User-Agent': 'VLC/3.0.20'}).timeout(Duration(seconds: 30));
+        if (res.statusCode != 200) throw Exception('الوسيط رجع ${res.statusCode}');
+        body = utf8.decode(res.bodyBytes, allowMalformed: true);
+      }
       List<Channel> list = [];
       String name = 'قناة';
       for (var raw in body.split('\n')) {
@@ -91,9 +99,9 @@ class _HomeScreenState extends State<HomeScreen> {
           name = 'قناة';
         }
       }
-      if (list.isEmpty) throw Exception('الملف رجع بس ما فيه قنوات - IP: $ip');
+      if (list.isEmpty) throw Exception('الملف رجع بس ما فيه قنوات');
       setState(() => all = list);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة - IP: $ip')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة')));
     } catch (e) {
       showDialog(context: context, builder: (_) => AlertDialog(
         title: Text('تشخيص'),
@@ -105,10 +113,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showDialog() {
+    TextEditingController m3uC = TextEditingController(text: m3uUrl);
     TextEditingController hostC = TextEditingController(text: 'http://next-tv.xyz:25461');
     TextEditingController userC = TextEditingController();
     TextEditingController passC = TextEditingController();
-    TextEditingController m3uC = TextEditingController(text: m3uUrl);
     showDialog(context: context, builder: (ctx) => AlertDialog(
       title: Text('إضافة قائمة'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -119,14 +127,15 @@ class _HomeScreenState extends State<HomeScreen> {
         TextField(controller: passC, decoration: InputDecoration(labelText: 'كلمة السر')),
         SizedBox(height: 16),
         Text('أو رابط M3U كامل'),
-        SizedBox(height: 8),
         TextField(controller: m3uC, maxLines: 3, decoration: InputDecoration(border: OutlineInputBorder())),
       ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: Text('إغلاق')),
         ElevatedButton(onPressed: () async {
           String finalUrl = '';
-          if (userC.text.trim().isNotEmpty) {
+          if (m3uC.text.trim().contains('get.php')) {
+            finalUrl = m3uC.text.trim();
+          } else if (userC.text.trim().isNotEmpty) {
             String host = hostC.text.trim();
             if (host.endsWith('/')) host = host.substring(0, host.length - 1);
             finalUrl = '$host/get.php?username=${userC.text.trim()}&password=${passC.text.trim()}&type=m3u_plus&output=ts';
@@ -177,38 +186,52 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  VideoPlayerController? _c;
-  bool _ok = false;
-  String _err = '';
+  VlcPlayerController? _c;
   @override
-  void initState() { super.initState(); _start(); }
-  Future<void> _start() async {
-    try {
-      Uri uri = Uri.parse(widget.channel.url);
-      String ip = await resolveHost(uri.host);
-      Uri realUri = uri.replace(host: ip);
-      _c = VideoPlayerController.networkUrl(realUri, httpHeaders: {
-        'User-Agent': 'VLC/3.0.20 LibVLC/3.0.20',
-        'Host': uri.host + (uri.hasPort ? ':${uri.port}' : ''),
-      });
-      await _c!.initialize();
-      setState(() => _ok = true);
-      _c!.play();
-    } catch (e) { setState(() => _err = '$e'); }
+  void initState() {
+    super.initState();
+    _start();
   }
+
+  Future<void> _start() async {
+    Uri uri = Uri.parse(widget.channel.url);
+    String ip = await resolveHost(uri.host);
+    String playUrl = uri.replace(host: ip).toString();
+    _c = VlcPlayerController.network(
+      playUrl,
+      hwAcc: HwAcc.full,
+      autoPlay: true,
+      options: VlcPlayerOptions(
+        advanced: VlcAdvancedOptions([
+          VlcAdvancedOptions.networkCaching(1500),
+        ]),
+        http: VlcHttpOptions([
+          VlcHttpOptions.httpUserAgent('VLC/3.0.20 LibVLC/3.0.20'),
+        ]),
+      ),
+    );
+    setState(() {});
+  }
+
+  Future<void> _openExternal() async {
+    final u = Uri.parse(widget.channel.url);
+    if (await canLaunchUrl(u)) await launchUrl(u, mode: LaunchMode.externalApplication);
+  }
+
   @override
   void dispose() { _c?.dispose(); super.dispose(); }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(widget.channel.name)),
+      appBar: AppBar(title: Text(widget.channel.name), actions: [
+        IconButton(icon: Icon(Icons.open_in_new), onPressed: _openExternal, tooltip: 'فتح في VLC الخارجي'),
+      ]),
       body: Center(
-        child: _ok && _c != null
-            ? AspectRatio(aspectRatio: _c!.value.aspectRatio, child: VideoPlayer(_c!))
-            : _err.isNotEmpty
-                ? Padding(padding: EdgeInsets.all(16), child: Text(_err, style: TextStyle(color: Colors.white)))
-                : CircularProgressIndicator(),
+        child: _c == null
+            ? CircularProgressIndicator()
+            : VlcPlayer(controller: _c!, aspectRatio: 16 / 9, placeholder: Center(child: CircularProgressIndicator())),
       ),
     );
   }
