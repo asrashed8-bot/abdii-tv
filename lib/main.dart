@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'package:better_player_plus/better_player_plus.dart';
 
 void main() => runApp(AlabdiTV());
 
@@ -35,18 +35,12 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isLoading = false;
 
   @override
-  void initState() {
-    super.initState();
-    _loadSaved();
-  }
+  void initState() { super.initState(); _loadSaved(); }
 
   Future<void> _loadSaved() async {
     final prefs = await SharedPreferences.getInstance();
     String? saved = prefs.getString('m3u_url');
-    if (saved != null && saved.isNotEmpty) {
-      setState(() => m3uUrl = saved);
-      loadPlaylist();
-    }
+    if (saved != null && saved.isNotEmpty) { setState(() => m3uUrl = saved); loadPlaylist(); }
   }
 
   Future<void> _saveUrl(String url) async {
@@ -69,10 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (m3uUrl.isEmpty) { _showUrlDialog(); return; }
     setState(() { isLoading = true; all = []; });
     try {
-      final response = await http.get(
-        Uri.parse(m3uUrl.trim()),
-        headers: {'User-Agent': 'Mozilla/5.0'},
-      ).timeout(Duration(seconds: 15));
+      final response = await http.get(Uri.parse(m3uUrl.trim()), headers: {'User-Agent': 'Mozilla/5.0'}).timeout(Duration(seconds: 15));
       if (response.statusCode != 200) throw Exception('status');
       final body = utf8.decode(response.bodyBytes);
       List<Channel> list = [];
@@ -88,12 +79,8 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
       setState(() => all = list);
-      if (list.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط فتح بس ما فيه قنوات')));
-      }
     } catch (e) {
-      setState(() => all = []);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط ما يفتح، اضغط + وحط رابط جديد'), duration: Duration(seconds: 4)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط ما يفتح، اضغط + وحط رابط جديد')));
     }
     setState(() => isLoading = false);
   }
@@ -140,23 +127,24 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late VideoPlayerController _vc;
-  bool ready = false;
-  String error = '';
+  late BetterPlayerController _controller;
   @override
   void initState() {
     super.initState();
-    _vc = VideoPlayerController.networkUrl(
-      Uri.parse(widget.channel.url),
-      httpHeaders: {'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36', 'Referer': 'http://localhost/'},
+    BetterPlayerDataSource ds = BetterPlayerDataSource(
+      BetterPlayerDataSourceType.network,
+      widget.channel.url,
+      headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 10)'},
     );
-    _vc.initialize().then((_) { setState(() => ready = true); _vc.play(); }).catchError((e) { setState(() => error = 'ما قدر يفتح القناة، جرب قناة ثانية'); });
-    Future.delayed(Duration(seconds: 10), () { if (!ready && mounted && error.isEmpty) setState(() => error = 'القناة بطيئة أو ما تشتغل، جرب غيرها'); });
+    _controller = BetterPlayerController(
+      BetterPlayerConfiguration(autoPlay: true, fit: BoxFit.contain, controlsConfiguration: BetterPlayerControlsConfiguration(enableFullscreen: true)),
+      betterPlayerDataSource: ds,
+    );
   }
   @override
-  void dispose() { _vc.dispose(); super.dispose(); }
+  void dispose() { _controller.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: error.isNotEmpty ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.error, color: Colors.red, size: 60), SizedBox(height: 12), Text(error, textAlign: TextAlign.center), SizedBox(height: 12), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange), onPressed: () { setState(() { error=''; ready=false; }); _vc.initialize().then((_) { setState(()=> ready=true); _vc.play(); }); }, child: Text('حاول مرة ثانية'))]) : ready ? AspectRatio(aspectRatio: _vc.value.aspectRatio, child: VideoPlayer(_vc)) : CircularProgressIndicator(color: Colors.orange)), floatingActionButton: ready ? FloatingActionButton(backgroundColor: Colors.orange, onPressed: () { setState(() { _vc.value.isPlaying ? _vc.pause() : _vc.play(); }); }, child: Icon(_vc.value.isPlaying ? Icons.pause : Icons.play_arrow)) : null);
+    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: BetterPlayer(controller: _controller)));
   }
 }
