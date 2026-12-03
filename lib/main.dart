@@ -1,7 +1,8 @@
-import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 
 void main() => runApp(AlabdiTV());
 
@@ -66,19 +67,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> loadPlaylist() async {
     if (m3uUrl.isEmpty) { _showUrlDialog(); return; }
-    setState(() => isLoading = true);
+    setState(() { isLoading = true; all = []; });
     try {
-      final client = HttpClient();
-      final req = await client.getUrl(Uri.parse(m3uUrl));
-      req.headers.set('User-Agent', 'Mozilla/5.0');
-      final res = await req.close();
-      final body = await res.transform(SystemEncoding().decoder).join();
+      final response = await http.get(
+        Uri.parse(m3uUrl.trim()),
+        headers: {'User-Agent': 'Mozilla/5.0'},
+      ).timeout(Duration(seconds: 15));
+      if (response.statusCode != 200) throw Exception('status');
+      final body = utf8.decode(response.bodyBytes);
       List<Channel> list = [];
       List<String> lines = body.split('\n');
       String name = '', logo = '', group = '';
       for (var line in lines) {
         if (line.startsWith('#EXTINF')) {
-          name = line.split(',').last.trim();
+          name = line.contains(',') ? line.split(',').last.trim() : 'قناة';
           logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
           group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? 'عام';
         } else if (line.trim().startsWith('http')) {
@@ -86,9 +88,12 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
       setState(() => all = list);
-      if (list.isEmpty) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط اشتغل بس ما فيه قنوات')));
+      if (list.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط فتح بس ما فيه قنوات')));
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل تحميل القائمة')));
+      setState(() => all = []);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط ما يفتح، اضغط + وحط رابط جديد'), duration: Duration(seconds: 4)));
     }
     setState(() => isLoading = false);
   }
@@ -146,7 +151,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       httpHeaders: {'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36', 'Referer': 'http://localhost/'},
     );
     _vc.initialize().then((_) { setState(() => ready = true); _vc.play(); }).catchError((e) { setState(() => error = 'ما قدر يفتح القناة، جرب قناة ثانية'); });
-    // اذا ما اشتغلت خلال 10 ثواني، اعرض خطأ
     Future.delayed(Duration(seconds: 10), () { if (!ready && mounted && error.isEmpty) setState(() => error = 'القناة بطيئة أو ما تشتغل، جرب غيرها'); });
   }
   @override
