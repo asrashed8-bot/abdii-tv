@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:video_player/video_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
-import 'package:better_player_plus/better_player_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() => runApp(AlabdiTV());
 
@@ -127,24 +128,25 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late BetterPlayerController _controller;
+  late VideoPlayerController _vc;
+  bool ready = false;
+  String error = '';
   @override
   void initState() {
     super.initState();
-    BetterPlayerDataSource ds = BetterPlayerDataSource(
-      BetterPlayerDataSourceType.network,
-      widget.channel.url,
-      headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 10)'},
-    );
-    _controller = BetterPlayerController(
-      BetterPlayerConfiguration(autoPlay: true, fit: BoxFit.contain, controlsConfiguration: BetterPlayerControlsConfiguration(enableFullscreen: true)),
-      betterPlayerDataSource: ds,
-    );
+    _vc = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url), httpHeaders: {'User-Agent': 'Mozilla/5.0'});
+    _vc.initialize().then((_) { setState(() => ready = true); _vc.play(); }).catchError((e) { setState(() => error = 'ما اشتغلت هنا'); });
+    Future.delayed(Duration(seconds: 8), () { if (!ready && mounted && error.isEmpty) setState(() => error = 'ما اشتغلت هنا'); });
   }
   @override
-  void dispose() { _controller.dispose(); super.dispose(); }
+  void dispose() { _vc.dispose(); super.dispose(); }
+  Future<void> _openExternal() async {
+    final uri = Uri.parse(widget.channel.url);
+    if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
+    else ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('نزل VLC من المتجر وارجع جرب')));
+  }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: BetterPlayer(controller: _controller)));
+    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: error.isNotEmpty ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.tv_off, color: Colors.orange, size: 60), SizedBox(height: 12), Text('المشغل الداخلي ما شغلها', style: TextStyle(fontSize: 16)), SizedBox(height: 6), Text('جربها في VLC، بتشغلها أكيد', style: TextStyle(color: Colors.grey)), SizedBox(height: 16), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange), onPressed: _openExternal, child: Text('فتح في VLC / مشغل خارجي')), SizedBox(height: 8), TextButton(onPressed: () { setState(() { error=''; ready=false; }); _vc.initialize().then((_) { setState(()=> ready=true); _vc.play(); }); }, child: Text('حاول داخل التطبيق مرة ثانية'))]) : ready ? AspectRatio(aspectRatio: _vc.value.aspectRatio, child: VideoPlayer(_vc)) : CircularProgressIndicator(color: Colors.orange)), floatingActionButton: ready ? FloatingActionButton(backgroundColor: Colors.orange, onPressed: () { setState(() { _vc.value.isPlaying ? _vc.pause() : _vc.play(); }); }, child: Icon(_vc.value.isPlaying ? Icons.pause : Icons.play_arrow)) : null);
   }
 }
