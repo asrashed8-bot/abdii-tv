@@ -17,19 +17,18 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Flutter 3.24.5
+      - name: Setup Flutter 3.35.5
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.35.5'
           channel: 'stable'
           cache: true
 
-                  - name: Fix Android v1 embedding - recreate android folder
+      - name: Fix Android and allow http links
         run: |
           rm -rf android
           flutter create . --platforms=android --project-name alabdi_tv --org com.example
-          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
-          cat android/app/src/main/AndroidManifest.xml
+          python3 -c "import pathlib; p=pathlib.Path('android/app/src/main/AndroidManifest.xml'); t=p.read_text(); t=t.replace('<application', '<application android:usesCleartextTraffic=\"true\"', 1); p.write_text(t); print(t)"
 
       - name: Get packages
         run: flutter pub get
