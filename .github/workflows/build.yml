@@ -24,6 +24,11 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Fix Android v1 embedding - recreate android folder
+        run: |
+          rm -rf android
+          flutter create . --platforms=android --project-name alabdi_tv --org com.example
+
       - name: Get packages
         run: flutter pub get
 
