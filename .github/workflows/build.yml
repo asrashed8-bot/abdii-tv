@@ -11,54 +11,14 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - name: Fix v1 embedding to v2
+      - name: Recreate android folder
         run: |
-          python3 - << 'PY'
-          import pathlib, re
-          # Delete duplicate java MainActivity
-          for p in list(pathlib.Path('android').rglob('MainActivity.*')):
-              print("FOUND:", p)
-              if '/java/' in str(p):
-                  p.unlink()
-                  print("DELETED duplicate")
-          for p in pathlib.Path('android').rglob('MainActivity.*'):
-              m = re.search(r'package\s+([\w\.]+)', p.read_text())
-              pkg = m.group(1) if m else 'com.example.abdii_tv'
-              p.write_text(f"package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity : FlutterActivity()\n")
-              print("FIXED:", p, pkg)
-          # Find manifest anywhere
-          mans = list(pathlib.Path('android').rglob('AndroidManifest.xml'))
-          print("MANIFESTS FOUND:", mans)
-          manifest_content = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="abdii_tv" android:name="${applicationName}" android:icon="@mipmap/ic_launcher">
-                  <meta-data android:name="flutterEmbedding" android:value="2" />
-                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
-                      <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme" />
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-                  <meta-data android:name="flutterEmbedding" android:value="2" />
-              </application>
-              <uses-permission android:name="android.permission.INTERNET" />
-          </manifest>'''
-          if mans:
-              for mp in mans:
-                  t = mp.read_text()
-                  if 'flutterEmbedding' in t:
-                      t = re.sub(r'android:value="1"', 'android:value="2"', t)
-                  else:
-                      t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
-                  t = t.replace('io.flutter.app.FlutterApplication', '${applicationName}')
-                  mp.write_text(t)
-                  print("FIXED MANIFEST:", mp)
-          else:
-              target = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-              target.parent.mkdir(parents=True, exist_ok=True)
-              target.write_text(manifest_content)
-              print("CREATED MANIFEST:", target)
-          PY
+          ls -la
+          cat pubspec.yaml | head -n 30
+          rm -rf android
+          flutter create . --platforms=android --org com.example --project-name abdii_tv
+          ls -la android/app/src/main/
+          cat android/app/src/main/AndroidManifest.xml
       - name: Get packages
         run: flutter pub get
       - name: Build APK
