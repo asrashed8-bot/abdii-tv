@@ -6,11 +6,12 @@ version: 1.0.0+1
 environment:
   sdk: ^3.5.0
 
-dependencies:
+  dependencies:
   flutter:
     sdk: flutter
   video_player: ^2.9.5
   shared_preferences: ^2.2.0
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:
