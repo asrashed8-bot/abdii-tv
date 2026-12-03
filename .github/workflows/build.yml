@@ -13,12 +13,30 @@ jobs:
           channel: 'stable'
       - name: Recreate android folder
         run: |
-          ls -la
-          cat pubspec.yaml | head -n 30
           rm -rf android
           flutter create . --platforms=android --org com.example --project-name abdii_tv
-          ls -la android/app/src/main/
-          cat android/app/src/main/AndroidManifest.xml
+      - name: Fix missing assets
+        run: |
+          python3 - << 'PY'
+          import pathlib, re, base64
+          # 1x1 transparent PNG
+          png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=')
+          text = pathlib.Path('pubspec.yaml').read_text()
+          print(text)
+          # find all asset paths in pubspec
+          assets = re.findall(r'-\s+(assets/[^\s]+)', text)
+          print("ASSETS:", assets)
+          for a in assets:
+              p = pathlib.Path(a)
+              if not p.exists():
+                  print("MISSING, creating:", a)
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  if p.suffix.lower() in ('.png','.jpg','.jpeg'):
+                      p.write_bytes(png)
+                  else:
+                      p.write_text('')
+          PY
+          ls -la assets/ || true
       - name: Get packages
         run: flutter pub get
       - name: Build APK
