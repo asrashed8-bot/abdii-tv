@@ -1,7 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
-import 'package:chewie/chewie.dart';
 
 void main() => runApp(AlabdiTV());
 
@@ -48,9 +47,12 @@ class _HomeScreenState extends State<HomeScreen> {
     if (m3uUrl.isEmpty) { _showUrlDialog(); return; }
     setState(() => isLoading = true);
     try {
-      final res = await http.get(Uri.parse(m3uUrl));
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(m3uUrl));
+      final res = await req.close();
+      final body = await res.transform(SystemEncoding().decoder).join();
       List<Channel> list = [];
-      List<String> lines = res.body.split('\n');
+      List<String> lines = body.split('\n');
       String name = '', logo = '', group = '';
       for (var line in lines) {
         if (line.startsWith('#EXTINF')) {
@@ -111,19 +113,17 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   late VideoPlayerController _vc;
-  ChewieController? _chewie;
+  bool ready = false;
   @override
   void initState() {
     super.initState();
     _vc = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url));
-    _vc.initialize().then((_) {
-      setState(() { _chewie = ChewieController(videoPlayerController: _vc, autoPlay: true, allowFullScreen: true); });
-    });
+    _vc.initialize().then((_) { setState(() => ready = true); _vc.play(); });
   }
   @override
-  void dispose() { _vc.dispose(); _chewie?.dispose(); super.dispose(); }
+  void dispose() { _vc.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name)), body: Center(child: _chewie != null ? Chewie(controller: _chewie!) : CircularProgressIndicator(color: Colors.orange)));
+    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name)), body: Center(child: ready ? AspectRatio(aspectRatio: _vc.value.aspectRatio, child: VideoPlayer(_vc)) : CircularProgressIndicator(color: Colors.orange)), floatingActionButton: ready ? FloatingActionButton(backgroundColor: Colors.orange, onPressed: () { setState(() { _vc.value.isPlaying ? _vc.pause() : _vc.play(); }); }, child: Icon(_vc.value.isPlaying ? Icons.pause : Icons.play_arrow)) : null);
   }
 }
