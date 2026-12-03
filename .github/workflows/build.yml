@@ -1,48 +1,37 @@
 name: Build APK
+
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter 3.24.5
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
           channel: 'stable'
-      - name: Recreate android folder
-        run: |
-          rm -rf android
-          flutter create . --platforms=android --org com.example --project-name abdii_tv
-      - name: Fix missing assets
-        run: |
-          python3 - << 'PY'
-          import pathlib, re, base64
-          # 1x1 transparent PNG
-          png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=')
-          text = pathlib.Path('pubspec.yaml').read_text()
-          print(text)
-          # find all asset paths in pubspec
-          assets = re.findall(r'-\s+(assets/[^\s]+)', text)
-          print("ASSETS:", assets)
-          for a in assets:
-              p = pathlib.Path(a)
-              if not p.exists():
-                  print("MISSING, creating:", a)
-                  p.parent.mkdir(parents=True, exist_ok=True)
-                  if p.suffix.lower() in ('.png','.jpg','.jpeg'):
-                      p.write_bytes(png)
-                  else:
-                      p.write_text('')
-          PY
-          ls -la assets/ || true
+          cache: true
+
       - name: Get packages
         run: flutter pub get
+
       - name: Build APK
-        run: flutter build apk --debug
+        run: flutter build apk --release
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: app-release
+          path: build/app/outputs/flutter-apk/app-release.apk
