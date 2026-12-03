@@ -9,9 +9,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  video_player: "^2.9.5"
   shared_preferences: "^2.2.0"
   http: "^1.2.0"
+  media_kit: "^1.1.11"
+  media_kit_video: "^1.2.5"
+  media_kit_libs_video: "^1.0.5"
 
 dev_dependencies:
   flutter_test:
