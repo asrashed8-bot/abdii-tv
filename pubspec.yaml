@@ -9,9 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  video_player: "^2.9.5"
   shared_preferences: "^2.2.0"
   http: "^1.2.0"
-  better_player_plus: "^1.0.3"
+  url_launcher: "^6.2.5"
 
 dev_dependencies:
   flutter_test:
