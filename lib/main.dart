@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -22,6 +23,29 @@ class AlabdiTV extends StatelessWidget {
   }
 }
 
+// هذا يحل اسم السيرفر عن طريق IP مباشرة 1.1.1.1 بدون ما يسأل شركة الاتصالات
+Future<String> resolveHost(String host) async {
+  for (var dohIp in ['1.1.1.1', '8.8.8.8']) {
+    try {
+      final client = HttpClient();
+      client.badCertificateCallback = (cert, h, port) => true;
+      client.connectionTimeout = Duration(seconds: 8);
+      final req = await client.getUrl(Uri.parse('https://$dohIp/dns-query?name=$host&type=A'));
+      req.headers.set('Accept', 'application/dns-json');
+      req.headers.set('Host', 'cloudflare-dns.com');
+      final res = await req.close();
+      final txt = await res.transform(utf8.decoder).join();
+      final j = jsonDecode(txt);
+      if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) {
+        client.close();
+        return (j['Answer'] as List).last['data'].toString();
+      }
+      client.close();
+    } catch (_) {}
+  }
+  return host;
+}
+
 class HomeScreen extends StatefulWidget {
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -33,50 +57,27 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isLoading = false;
 
   @override
-  void initState() {
-    super.initState();
-    _loadSaved();
-  }
+  void initState() { super.initState(); _loadSaved(); }
 
   Future<void> _loadSaved() async {
     final prefs = await SharedPreferences.getInstance();
     String? saved = prefs.getString('m3u_url');
-    if (saved != null && saved.isNotEmpty) {
-      m3uUrl = saved;
-      loadPlaylist();
-    }
-  }
-
-  Future<String> _resolveWithDoH(String host) async {
-    try {
-      final r = await http.get(
-        Uri.parse('https://cloudflare-dns.com/dns-query?name=$host&type=A'),
-        headers: {'Accept': 'application/dns-json'},
-      ).timeout(Duration(seconds: 8));
-      final j = jsonDecode(r.body);
-      if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) {
-        return (j['Answer'] as List).last['data'].toString();
-      }
-    } catch (_) {}
-    return host;
+    if (saved != null && saved.isNotEmpty) { m3uUrl = saved; loadPlaylist(); }
   }
 
   Future<void> loadPlaylist() async {
-    if (m3uUrl.isEmpty) {
-      _showDialog();
-      return;
-    }
+    if (m3uUrl.isEmpty) { _showDialog(); return; }
     setState(() { isLoading = true; all = []; });
     try {
       Uri uri = Uri.parse(m3uUrl.trim());
-      String ip = await _resolveWithDoH(uri.host);
+      String ip = await resolveHost(uri.host);
       Uri realUri = uri.replace(host: ip);
       final req = http.Request('GET', realUri);
       req.headers['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
       req.headers['Host'] = uri.host + (uri.hasPort ? ':${uri.port}' : '');
       final streamed = await http.Client().send(req).timeout(Duration(seconds: 25));
       final res = await http.Response.fromStream(streamed);
-      if (res.statusCode != 200) throw Exception('كود السيرفر ${res.statusCode}');
+      if (res.statusCode != 200) throw Exception('كود السيرفر ${res.statusCode} - IP اللي لقيناه: $ip');
       final body = utf8.decode(res.bodyBytes, allowMalformed: true);
       List<Channel> list = [];
       String name = 'قناة';
@@ -90,9 +91,9 @@ class _HomeScreenState extends State<HomeScreen> {
           name = 'قناة';
         }
       }
-      if (list.isEmpty) throw Exception('الملف رجع بس ما فيه قنوات');
+      if (list.isEmpty) throw Exception('الملف رجع بس ما فيه قنوات - IP: $ip');
       setState(() => all = list);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة - IP: $ip')));
     } catch (e) {
       showDialog(context: context, builder: (_) => AlertDialog(
         title: Text('تشخيص'),
@@ -104,7 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showDialog() {
-    TextEditingController hostC = TextEditingController(text: 'http://next-tv.xyz:80');
+    TextEditingController hostC = TextEditingController(text: 'http://next-tv.xyz:25461');
     TextEditingController userC = TextEditingController();
     TextEditingController passC = TextEditingController();
     TextEditingController m3uC = TextEditingController(text: m3uUrl);
@@ -179,27 +180,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   VideoPlayerController? _c;
   bool _ok = false;
   String _err = '';
-
   @override
-  void initState() {
-    super.initState();
-    _start();
-  }
-
+  void initState() { super.initState(); _start(); }
   Future<void> _start() async {
     try {
       Uri uri = Uri.parse(widget.channel.url);
-      String ip = uri.host;
-      try {
-        final r = await http.get(
-          Uri.parse('https://cloudflare-dns.com/dns-query?name=${uri.host}&type=A'),
-          headers: {'Accept': 'application/dns-json'},
-        ).timeout(Duration(seconds: 8));
-        final j = jsonDecode(r.body);
-        if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) {
-          ip = (j['Answer'] as List).last['data'].toString();
-        }
-      } catch (_) {}
+      String ip = await resolveHost(uri.host);
       Uri realUri = uri.replace(host: ip);
       _c = VideoPlayerController.networkUrl(realUri, httpHeaders: {
         'User-Agent': 'VLC/3.0.20 LibVLC/3.0.20',
@@ -208,17 +194,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _c!.initialize();
       setState(() => _ok = true);
       _c!.play();
-    } catch (e) {
-      setState(() => _err = '$e');
-    }
+    } catch (e) { setState(() => _err = '$e'); }
   }
-
   @override
-  void dispose() {
-    _c?.dispose();
-    super.dispose();
-  }
-
+  void dispose() { _c?.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
     return Scaffold(
