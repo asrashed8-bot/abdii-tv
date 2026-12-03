@@ -14,39 +14,50 @@ jobs:
       - name: Fix v1 embedding to v2
         run: |
           python3 - << 'PY'
-          import pathlib, re, shutil
-          # 1. Delete duplicate java MainActivity, keep kotlin one
+          import pathlib, re
+          # Delete duplicate java MainActivity
           for p in list(pathlib.Path('android').rglob('MainActivity.*')):
               print("FOUND:", p)
               if '/java/' in str(p):
-                  print("DELETING duplicate:", p)
                   p.unlink()
-          # 2. Fix remaining MainActivity
+                  print("DELETED duplicate")
           for p in pathlib.Path('android').rglob('MainActivity.*'):
-              text = p.read_text()
-              m = re.search(r'package\s+([\w\.]+)', text)
+              m = re.search(r'package\s+([\w\.]+)', p.read_text())
               pkg = m.group(1) if m else 'com.example.abdii_tv'
               p.write_text(f"package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity : FlutterActivity()\n")
               print("FIXED:", p, pkg)
-          # 3. Force manifest to v2
-          mp = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          t = mp.read_text()
-          print("MANIFEST BEFORE:", t)
-          if 'flutterEmbedding' in t:
-              t = re.sub(r'android:value="1"', 'android:value="2"', t)
+          # Find manifest anywhere
+          mans = list(pathlib.Path('android').rglob('AndroidManifest.xml'))
+          print("MANIFESTS FOUND:", mans)
+          manifest_content = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="abdii_tv" android:name="${applicationName}" android:icon="@mipmap/ic_launcher">
+                  <meta-data android:name="flutterEmbedding" android:value="2" />
+                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/LaunchTheme" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" android:hardwareAccelerated="true" android:windowSoftInputMode="adjustResize">
+                      <meta-data android:name="io.flutter.embedding.android.NormalTheme" android:resource="@style/NormalTheme" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <meta-data android:name="flutterEmbedding" android:value="2" />
+              </application>
+              <uses-permission android:name="android.permission.INTERNET" />
+          </manifest>'''
+          if mans:
+              for mp in mans:
+                  t = mp.read_text()
+                  if 'flutterEmbedding' in t:
+                      t = re.sub(r'android:value="1"', 'android:value="2"', t)
+                  else:
+                      t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
+                  t = t.replace('io.flutter.app.FlutterApplication', '${applicationName}')
+                  mp.write_text(t)
+                  print("FIXED MANIFEST:", mp)
           else:
-              t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
-          t = t.replace('io.flutter.app.FlutterApplication', '${applicationName}')
-          mp.write_text(t)
-          print("MANIFEST AFTER:", t)
-          # 4. Search any remaining v1 usage
-          for p in pathlib.Path('android').rglob('*'):
-              if p.is_file() and p.suffix in ('.kt','.java','.xml','.gradle','.kts'):
-                  try:
-                      txt = p.read_text(errors='ignore')
-                      if 'io.flutter.app' in txt:
-                          print("STILL V1 IN:", p)
-                  except: pass
+              target = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_text(manifest_content)
+              print("CREATED MANIFEST:", target)
           PY
       - name: Get packages
         run: flutter pub get
