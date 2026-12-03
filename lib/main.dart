@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:video_player/video_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 
 void main() => runApp(AlabdiTV());
 
@@ -60,24 +59,22 @@ class _HomeScreenState extends State<HomeScreen> {
     return all.where((e) => e.group == selectedCategory).toList();
   }
 
-    Future<void> loadPlaylist() async {
+  Future<void> loadPlaylist() async {
     if (m3uUrl.isEmpty) { _showUrlDialog(); return; }
     setState(() { isLoading = true; all = []; });
     try {
-      String url = m3uUrl.trim().replaceAll('\n', '').replaceAll(' ', '');
-      // إذا الرابط ما فيه http في البداية، نضيفه
-      if (!url.startsWith('http')) url = 'http://' + url;
-
+      String url = m3uUrl.trim();
       final client = http.Client();
       final request = http.Request('GET', Uri.parse(url));
-      request.headers['User-Agent'] = 'Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36';
+      request.headers['User-Agent'] = 'VLC/3.0.20 LibVLC/3.0.20';
       request.headers['Accept'] = '*/*';
       request.followRedirects = true;
-
       final streamed = await client.send(request).timeout(Duration(seconds: 20));
       final response = await http.Response.fromStream(streamed);
-      if (response.statusCode != 200) throw Exception('code ${response.statusCode}');
-
+      String preview = '';
+      try { preview = utf8.decode(response.bodyBytes.take(500).toList(), allowMalformed: true); } catch (_) {}
+      if (response.statusCode != 200) throw Exception('السيرفر رد بالكود ${response.statusCode}\n$preview');
+      if (response.bodyBytes.length < 100) throw Exception('السيرفر رجع ملف فاضي\n$preview');
       final body = utf8.decode(response.bodyBytes, allowMalformed: true);
       List<Channel> list = [];
       List<String> lines = body.split('\n');
@@ -94,25 +91,59 @@ class _HomeScreenState extends State<HomeScreen> {
           name = 'قناة';
         }
       }
-      if (list.isEmpty) throw Exception('الملف فاضي - مو M3U');
+      if (list.isEmpty) throw Exception('ما لقيت قنوات\nأول الرد:\n$preview');
       setState(() => all = list);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة بنجاح')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة')));
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), duration: Duration(seconds: 6)));
+      showDialog(context: context, builder: (_) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        title: Text('تشخيص المشكلة'),
+        content: SingleChildScrollView(child: Text('$e')),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text('إغلاق'))],
+      ));
     }
     setState(() => isLoading = false);
   }
-  }
 
   void _showUrlDialog() {
-    TextEditingController c = TextEditingController(text: m3uUrl);
+    TextEditingController hostC = TextEditingController(text: 'http://agyntwk.online:80');
+    TextEditingController userC = TextEditingController();
+    TextEditingController passC = TextEditingController();
+    TextEditingController m3uC = TextEditingController(text: m3uUrl);
     showDialog(context: context, builder: (_) => AlertDialog(
       backgroundColor: Colors.grey[900],
-      title: Text('إضافة قائمة M3U'),
-      content: TextField(controller: c, decoration: InputDecoration(hintText: 'الصق رابط M3U هنا', border: OutlineInputBorder())),
+      title: Text('إضافة قائمة'),
+      content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('دخول Xtream', style: TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
+        SizedBox(height: 8),
+        TextField(controller: hostC, decoration: InputDecoration(labelText: 'السيرفر', border: OutlineInputBorder())),
+        SizedBox(height: 8),
+        TextField(controller: userC, decoration: InputDecoration(labelText: 'اسم المستخدم', border: OutlineInputBorder())),
+        SizedBox(height: 8),
+        TextField(controller: passC, decoration: InputDecoration(labelText: 'كلمة السر', border: OutlineInputBorder())),
+        SizedBox(height: 16),
+        Text('--- أو الصق رابط M3U كامل ---', style: TextStyle(color: Colors.grey)),
+        SizedBox(height: 8),
+        TextField(controller: m3uC, maxLines: 3, decoration: InputDecoration(hintText: 'رابط M3U كامل', border: OutlineInputBorder())),
+      ])),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: Text('إلغاء')),
-        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange), onPressed: () async { setState(() => m3uUrl = c.text); await _saveUrl(c.text); Navigator.pop(context); loadPlaylist(); }, child: Text('حفظ وتشغيل')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange), onPressed: () async {
+          String finalUrl = '';
+          if (m3uC.text.trim().isNotEmpty && m3uC.text.trim() != m3uUrl) {
+            finalUrl = m3uC.text.trim();
+          } else if (userC.text.trim().isNotEmpty) {
+            String host = hostC.text.trim();
+            if (host.endsWith('/')) host = host.substring(0, host.length - 1);
+            finalUrl = '$host/get.php?username=${userC.text.trim()}&password=${passC.text.trim()}&type=m3u_plus&output=ts';
+          } else {
+            finalUrl = m3uC.text.trim();
+          }
+          setState(() => m3uUrl = finalUrl);
+          await _saveUrl(finalUrl);
+          Navigator.pop(context);
+          loadPlaylist();
+        }, child: Text('حفظ وتشغيل')),
       ],
     ));
   }
@@ -146,25 +177,18 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late VideoPlayerController _vc;
-  bool ready = false;
-  String error = '';
+  late VideoPlayerController _controller;
+  bool _init = false;
   @override
   void initState() {
     super.initState();
-    _vc = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url), httpHeaders: {'User-Agent': 'Mozilla/5.0'});
-    _vc.initialize().then((_) { setState(() => ready = true); _vc.play(); }).catchError((e) { setState(() => error = 'ما اشتغلت هنا'); });
-    Future.delayed(Duration(seconds: 8), () { if (!ready && mounted && error.isEmpty) setState(() => error = 'ما اشتغلت هنا'); });
+    _controller = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url), httpHeaders: {'User-Agent': 'VLC/3.0.20 LibVLC/3.0.20'});
+    _controller.initialize().then((_) { setState(() => _init = true); _controller.play(); });
   }
   @override
-  void dispose() { _vc.dispose(); super.dispose(); }
-  Future<void> _openExternal() async {
-    final uri = Uri.parse(widget.channel.url);
-    if (await canLaunchUrl(uri)) await launchUrl(uri, mode: LaunchMode.externalApplication);
-    else ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('نزل VLC من المتجر وارجع جرب')));
-  }
+  void dispose() { _controller.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: error.isNotEmpty ? Column(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.tv_off, color: Colors.orange, size: 60), SizedBox(height: 12), Text('المشغل الداخلي ما شغلها', style: TextStyle(fontSize: 16)), SizedBox(height: 6), Text('جربها في VLC، بتشغلها أكيد', style: TextStyle(color: Colors.grey)), SizedBox(height: 16), ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.orange), onPressed: _openExternal, child: Text('فتح في VLC / مشغل خارجي')), SizedBox(height: 8), TextButton(onPressed: () { setState(() { error=''; ready=false; }); _vc.initialize().then((_) { setState(()=> ready=true); _vc.play(); }); }, child: Text('حاول داخل التطبيق مرة ثانية'))]) : ready ? AspectRatio(aspectRatio: _vc.value.aspectRatio, child: VideoPlayer(_vc)) : CircularProgressIndicator(color: Colors.orange)), floatingActionButton: ready ? FloatingActionButton(backgroundColor: Colors.orange, onPressed: () { setState(() { _vc.value.isPlaying ? _vc.pause() : _vc.play(); }); }, child: Icon(_vc.value.isPlaying ? Icons.pause : Icons.play_arrow)) : null);
+    return Scaffold(backgroundColor: Colors.black, appBar: AppBar(backgroundColor: Colors.black, title: Text(widget.channel.name, maxLines: 1, overflow: TextOverflow.ellipsis)), body: Center(child: _init ? AspectRatio(aspectRatio: _controller.value.aspectRatio, child: VideoPlayer(_controller)) : CircularProgressIndicator(color: Colors.orange)));
   }
 }
