@@ -14,24 +14,39 @@ jobs:
       - name: Fix v1 embedding to v2
         run: |
           python3 - << 'PY'
-          import pathlib, re
-          # Fix MainActivity
-          for p in pathlib.Path('android/app/src/main').rglob('MainActivity.*'):
+          import pathlib, re, shutil
+          # 1. Delete duplicate java MainActivity, keep kotlin one
+          for p in list(pathlib.Path('android').rglob('MainActivity.*')):
+              print("FOUND:", p)
+              if '/java/' in str(p):
+                  print("DELETING duplicate:", p)
+                  p.unlink()
+          # 2. Fix remaining MainActivity
+          for p in pathlib.Path('android').rglob('MainActivity.*'):
               text = p.read_text()
               m = re.search(r'package\s+([\w\.]+)', text)
-              pkg = m.group(1) if m else 'com.example.app'
+              pkg = m.group(1) if m else 'com.example.abdii_tv'
               p.write_text(f"package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity : FlutterActivity()\n")
-              print(f"Fixed {p} package={pkg}")
-          # Fix AndroidManifest
+              print("FIXED:", p, pkg)
+          # 3. Force manifest to v2
           mp = pathlib.Path('android/app/src/main/AndroidManifest.xml')
-          if mp.exists():
-              t = mp.read_text()
-              if 'flutterEmbedding' not in t:
-                  t = t.replace('<application', '<application\n        android:name="${applicationName}"', 1) if False else t
-                  # insert meta-data after <application ...>
-                  t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
-                  mp.write_text(t)
-                  print("Fixed AndroidManifest")
+          t = mp.read_text()
+          print("MANIFEST BEFORE:", t)
+          if 'flutterEmbedding' in t:
+              t = re.sub(r'android:value="1"', 'android:value="2"', t)
+          else:
+              t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
+          t = t.replace('io.flutter.app.FlutterApplication', '${applicationName}')
+          mp.write_text(t)
+          print("MANIFEST AFTER:", t)
+          # 4. Search any remaining v1 usage
+          for p in pathlib.Path('android').rglob('*'):
+              if p.is_file() and p.suffix in ('.kt','.java','.xml','.gradle','.kts'):
+                  try:
+                      txt = p.read_text(errors='ignore')
+                      if 'io.flutter.app' in txt:
+                          print("STILL V1 IN:", p)
+                  except: pass
           PY
       - name: Get packages
         run: flutter pub get
