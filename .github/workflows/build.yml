@@ -11,6 +11,28 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+      - name: Fix v1 embedding to v2
+        run: |
+          python3 - << 'PY'
+          import pathlib, re
+          # Fix MainActivity
+          for p in pathlib.Path('android/app/src/main').rglob('MainActivity.*'):
+              text = p.read_text()
+              m = re.search(r'package\s+([\w\.]+)', text)
+              pkg = m.group(1) if m else 'com.example.app'
+              p.write_text(f"package {pkg}\n\nimport io.flutter.embedding.android.FlutterActivity\n\nclass MainActivity : FlutterActivity()\n")
+              print(f"Fixed {p} package={pkg}")
+          # Fix AndroidManifest
+          mp = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          if mp.exists():
+              t = mp.read_text()
+              if 'flutterEmbedding' not in t:
+                  t = t.replace('<application', '<application\n        android:name="${applicationName}"', 1) if False else t
+                  # insert meta-data after <application ...>
+                  t = re.sub(r'(<application[^>]*>)', r'\1\n        <meta-data android:name="flutterEmbedding" android:value="2" />', t, count=1)
+                  mp.write_text(t)
+                  print("Fixed AndroidManifest")
+          PY
       - name: Get packages
         run: flutter pub get
       - name: Build APK
