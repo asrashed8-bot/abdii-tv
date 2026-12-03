@@ -60,30 +60,48 @@ class _HomeScreenState extends State<HomeScreen> {
     return all.where((e) => e.group == selectedCategory).toList();
   }
 
-  Future<void> loadPlaylist() async {
+    Future<void> loadPlaylist() async {
     if (m3uUrl.isEmpty) { _showUrlDialog(); return; }
     setState(() { isLoading = true; all = []; });
     try {
-      final response = await http.get(Uri.parse(m3uUrl.trim()), headers: {'User-Agent': 'Mozilla/5.0'}).timeout(Duration(seconds: 15));
-      if (response.statusCode != 200) throw Exception('status');
-      final body = utf8.decode(response.bodyBytes);
+      String url = m3uUrl.trim().replaceAll('\n', '').replaceAll(' ', '');
+      // إذا الرابط ما فيه http في البداية، نضيفه
+      if (!url.startsWith('http')) url = 'http://' + url;
+
+      final client = http.Client();
+      final request = http.Request('GET', Uri.parse(url));
+      request.headers['User-Agent'] = 'Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36';
+      request.headers['Accept'] = '*/*';
+      request.followRedirects = true;
+
+      final streamed = await client.send(request).timeout(Duration(seconds: 20));
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode != 200) throw Exception('code ${response.statusCode}');
+
+      final body = utf8.decode(response.bodyBytes, allowMalformed: true);
       List<Channel> list = [];
       List<String> lines = body.split('\n');
-      String name = '', logo = '', group = '';
-      for (var line in lines) {
-        if (line.startsWith('#EXTINF')) {
-          name = line.contains(',') ? line.split(',').last.trim() : 'قناة';
+      String name = 'قناة', logo = '', group = 'عام';
+      for (var raw in lines) {
+        String line = raw.trim();
+        if (line.toLowerCase().startsWith('#extinf')) {
+          if (line.contains(',')) name = line.split(',').last.trim();
+          if (name.isEmpty) name = 'قناة';
           logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1) ?? '';
           group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? 'عام';
-        } else if (line.trim().startsWith('http')) {
-          list.add(Channel(name: name, url: line.trim(), logo: logo, group: group));
+        } else if (line.startsWith('http') || line.startsWith('rtmp') || line.startsWith('rtsp')) {
+          list.add(Channel(name: name, url: line, logo: logo, group: group));
+          name = 'قناة';
         }
       }
+      if (list.isEmpty) throw Exception('الملف فاضي - مو M3U');
       setState(() => all = list);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم تحميل ${list.length} قناة بنجاح')));
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('الرابط ما يفتح، اضغط + وحط رابط جديد')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), duration: Duration(seconds: 6)));
     }
     setState(() => isLoading = false);
+  }
   }
 
   void _showUrlDialog() {
