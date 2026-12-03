@@ -8,11 +8,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Find files
-        run: |
-          pwd
-          ls -la
-          echo "--- FIND GRADLEW ---"
-          find . -name "gradlew" -o -name "settings.gradle*" -o -name "build.gradle*"
-          echo "--- ALL FILES ---"
-          ls -R | head -n 200
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - name: Get packages
+        run: flutter pub get
+      - name: Build APK
+        run: flutter build apk --debug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: build/app/outputs/flutter-apk/app-debug.apk
