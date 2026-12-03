@@ -1,41 +1,33 @@
 name: Build APK
-
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-
       - name: Setup Flutter 3.35.5
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.35.5'
           channel: 'stable'
           cache: true
-
       - name: Fix Android and allow http links
         run: |
           rm -rf android
           flutter create . --platforms=android --project-name alabdi_tv --org com.example
-          python3 -c "import pathlib; p=pathlib.Path('android/app/src/main/AndroidManifest.xml'); t=p.read_text(); t=t.replace('<application', '<application android:usesCleartextTraffic=\"true\"', 1); p.write_text(t); print(t)"
-
+          python3 -c "import pathlib; p=pathlib.Path('android/app/src/main/AndroidManifest.xml'); t=p.read_text(); t=t.replace('<application', '<application android:usesCleartextTraffic=\"true\"', 1); p.write_text(t)"
       - name: Get packages
         run: flutter pub get
-
       - name: Build APK
         run: flutter build apk --release
-
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
