@@ -11,7 +11,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 void main() => runApp(AlabdiTV());
 
-// 1. موديل القائمة - عشان نحفظ عدد لا نهائي
 class Playlist {
   final String id, name, url;
   Playlist({required this.id, required this.name, required this.url});
@@ -24,7 +23,6 @@ class Channel {
   Channel({required this.name, required this.url});
 }
 
-// 2. المشغلات المتاحة
 enum PlayerType { vlc, exo, mx }
 String playerName(PlayerType p) {
   switch (p) {
@@ -45,22 +43,57 @@ class AlabdiTV extends StatelessWidget {
   }
 }
 
+// إصلاح 1: نجيب IP بدون DNS وبدون شهادة، عن طريق http://8.8.8.8 مباشرة
 Future<String> resolveHost(String host) async {
+  for (var dohIp in ['8.8.8.8', '1.1.1.1', '8.8.4.4']) {
+    try {
+      final client = HttpClient();
+      client.connectionTimeout = Duration(seconds: 6);
+      final req = await client.getUrl(Uri.parse('http://$dohIp/resolve?name=$host&type=A'));
+      req.headers.set('Accept', 'application/dns-json');
+      final res = await req.close();
+      final txt = await res.transform(utf8.decoder).join();
+      client.close();
+      final j = jsonDecode(txt);
+      if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) {
+        return (j['Answer'] as List).last['data'].toString();
+      }
+    } catch (_) {}
+  }
+  // احتياط: جرب dns.google بالطريقة العادية
   try {
-    final res = await http.get(Uri.parse('https://dns.google/resolve?name=$host&type=A')).timeout(Duration(seconds: 8));
-    final j = jsonDecode(res.body);
-    if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) return (j['Answer'] as List).last['data'].toString();
-  } catch (_) {}
-  try {
-    final res = await http.get(Uri.parse('https://cloudflare-dns.com/dns-query?name=$host&type=A'), headers: {'Accept': 'application/dns-json'}).timeout(Duration(seconds: 8));
+    final res = await http.get(Uri.parse('https://dns.google/resolve?name=$host&type=A')).timeout(Duration(seconds: 6));
     final j = jsonDecode(res.body);
     if (j['Answer'] != null && (j['Answer'] as List).isNotEmpty) return (j['Answer'] as List).last['data'].toString();
   } catch (_) {}
   return host;
 }
 
+// إصلاح 2: يشفر @@ تلقائياً
+String fixUrl(String raw) {
+  String s = raw.trim();
+  // لو فيه @@ في اسم المستخدم، حوله لـ %40%40
+  if (s.contains('get.php')) {
+    try {
+      Uri u = Uri.parse(s);
+      Map<String, String> q = Map.from(u.queryParameters);
+      if (q.containsKey('username')) {
+        q['username'] = q['username']!.replaceAll('@', '%40');
+      }
+      // أعد بناء الرابط مشفر
+      String base = '${u.scheme}://${u.host}${u.hasPort ? ':${u.port}' : ''}${u.path}';
+      String query = q.entries.map((e) => '${e.key}=${Uri.encodeComponent(Uri.decodeComponent(e.value))}').join('&');
+      return '$base?$query';
+    } catch (_) {
+      return s.replaceAll('@@', '%40%40').replaceAll('@', '%40');
+    }
+  }
+  return s;
+}
+
 Future<String> fetchM3U(String urlStr) async {
-  Uri uri = Uri.parse(urlStr.trim());
+  String fixed = fixUrl(urlStr);
+  Uri uri = Uri.parse(fixed);
   String ip = await resolveHost(uri.host);
   if (ip == uri.host) {
     final res = await http.get(uri, headers: {'User-Agent': 'VLC/3.0.20'}).timeout(Duration(seconds: 25));
@@ -93,7 +126,6 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() { super.initState(); _load(); }
 
-  // 3. تحميل كل القوائم المحفوظة - تبقى بعد إغلاق البرنامج
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     String? s = prefs.getString('playlists');
@@ -115,14 +147,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _addPlaylistDialog() {
     TextEditingController nameC = TextEditingController();
-    TextEditingController hostC = TextEditingController(text: 'http://next-tv.xyz:25461');
+    TextEditingController hostC = TextEditingController(text: 'http://live.8kultra.org:80');
     TextEditingController userC = TextEditingController();
     TextEditingController passC = TextEditingController();
     TextEditingController m3uC = TextEditingController();
     showDialog(context: context, builder: (ctx) => AlertDialog(
       title: Text('إضافة قائمة جديدة'),
       content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(controller: nameC, decoration: InputDecoration(labelText: 'اسم القائمة - مثال: بي ان سبورت')),
+        TextField(controller: nameC, decoration: InputDecoration(labelText: 'اسم القائمة')),
         SizedBox(height: 8),
         TextField(controller: hostC, decoration: InputDecoration(labelText: 'السيرفر')),
         SizedBox(height: 8),
@@ -138,13 +170,15 @@ class _HomeScreenState extends State<HomeScreen> {
         ElevatedButton(onPressed: () async {
           String finalUrl = '';
           if (m3uC.text.trim().contains('get.php')) {
-            finalUrl = m3uC.text.trim();
+            finalUrl = fixUrl(m3uC.text.trim());
           } else if (userC.text.trim().isNotEmpty) {
             String host = hostC.text.trim();
             if (host.endsWith('/')) host = host.substring(0, host.length - 1);
-            finalUrl = '$host/get.php?username=${userC.text.trim()}&password=${passC.text.trim()}&type=m3u_plus&output=ts';
+            String u = Uri.encodeComponent(userC.text.trim());
+            String pw = Uri.encodeComponent(passC.text.trim());
+            finalUrl = '$host/get.php?username=$u&password=$pw&type=m3u_plus&output=ts';
           } else {
-            finalUrl = m3uC.text.trim();
+            finalUrl = fixUrl(m3uC.text.trim());
           }
           if (finalUrl.isEmpty) return;
           String name = nameC.text.trim().isEmpty ? 'قائمة ${playlists.length + 1}' : nameC.text.trim();
@@ -164,12 +198,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('العبدي TV'),
-        actions: [IconButton(icon: Icon(Icons.add), onPressed: _addPlaylistDialog)],
-      ),
+      appBar: AppBar(title: Text('العبدي TV'), actions: [IconButton(icon: Icon(Icons.add), onPressed: _addPlaylistDialog)]),
       body: Column(children: [
-        // 4. اختيار المشغل - يتحفظ بعد الإغلاق
         Container(
           padding: EdgeInsets.all(12),
           color: Colors.grey[900],
@@ -186,13 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         Expanded(
           child: playlists.isEmpty
-              ? Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(Icons.playlist_add, size: 60, color: Colors.grey),
-                  SizedBox(height: 12),
-                  Text('ما فيه قوائم بعد'),
-                  SizedBox(height: 12),
-                  ElevatedButton(onPressed: _addPlaylistDialog, child: Text('إضافة أول قائمة')),
-                ]))
+              ? Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.playlist_add, size: 60, color: Colors.grey), SizedBox(height: 12), Text('ما فيه قوائم بعد'), SizedBox(height: 12), ElevatedButton(onPressed: _addPlaylistDialog, child: Text('إضافة أول قائمة'))]))
               : ListView.builder(
                   itemCount: playlists.length,
                   itemBuilder: (_, i) {
@@ -238,7 +262,7 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
     try {
       String body = await fetchM3U(widget.playlist.url);
       try {
-        Uri u = Uri.parse(widget.playlist.url.trim());
+        Uri u = Uri.parse(fixUrl(widget.playlist.url));
         cachedIp = await resolveHost(u.host);
       } catch (_) {}
       List<Channel> list = [];
@@ -305,7 +329,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void initState() { super.initState(); _start(); }
 
   Future<String> _playUrl() async {
-    Uri uri = Uri.parse(widget.channel.url);
+    Uri uri = Uri.parse(fixUrl(widget.channel.url));
     String ip = widget.cachedIp ?? await resolveHost(uri.host);
     return ip != uri.host ? uri.replace(host: ip).toString() : widget.channel.url;
   }
