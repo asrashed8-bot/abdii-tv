@@ -1,6 +1,0 @@
-<resources>
-    <style name="Theme.AbdiiTV" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowFullscreen">true</item>
-        <item name="android:windowContentOverlay">@null</item>
-    </style>
-</resources>
